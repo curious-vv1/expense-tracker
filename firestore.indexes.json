@@ -1,0 +1,10 @@
+[
+  {
+    "collectionGroup": "expenses",
+    "queryScope": "COLLECTION",
+    "fields": [
+      { "fieldPath": "userId", "order": "ASCENDING" },
+      { "fieldPath": "date", "order": "DESCENDING" }
+    ]
+  }
+]
