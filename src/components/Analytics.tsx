@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -14,7 +14,14 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { format, startOfMonth, subMonths } from 'date-fns';
+import {
+  differenceInCalendarDays,
+  format,
+  startOfDay,
+  startOfMonth,
+  subDays,
+  subMonths,
+} from 'date-fns';
 import type { Expense } from '../types/expense';
 import { CATEGORIES, CATEGORY_COLORS, type Category } from '../lib/categories';
 import { formatCurrency } from '../lib/format';
@@ -28,9 +35,48 @@ function currencyTick(value: number): string {
   return String(value);
 }
 
+// Min horizontal width per daily bar — keeps only ~4 visible on phones,
+// forcing the chart to scroll for the rest.
+const BAR_WIDTH_PX = 68;
+
+type PieRange = 'today' | '7d' | '30d' | 'all';
+const PIE_RANGES: { key: PieRange; label: string }[] = [
+  { key: 'today', label: 'Today' },
+  { key: '7d', label: '7d' },
+  { key: '30d', label: '30d' },
+  { key: 'all', label: 'All' },
+];
+
+function filterExpensesByRange(expenses: Expense[], range: PieRange): Expense[] {
+  if (range === 'all') return expenses;
+  const now = new Date();
+  let cutoff: Date;
+  if (range === 'today') cutoff = startOfDay(now);
+  else if (range === '7d') cutoff = subDays(startOfDay(now), 6); // includes today
+  else cutoff = subDays(startOfDay(now), 29); // 30d = last 30 days incl. today
+  return expenses.filter((e) => e.date >= cutoff);
+}
+
 export default function Analytics({ expenses }: Props) {
-  const { byCategory, byMonth, trend, totals } = useMemo(() => {
-    // By category
+  const [pieRange, setPieRange] = useState<PieRange>('30d');
+
+  const pieCategoryData = useMemo(() => {
+    const filtered = filterExpensesByRange(expenses, pieRange);
+    const catMap = new Map<Category, number>();
+    for (const c of CATEGORIES) catMap.set(c, 0);
+    for (const e of filtered) {
+      catMap.set(e.category, (catMap.get(e.category) ?? 0) + e.amount);
+    }
+    const items = Array.from(catMap.entries())
+      .map(([name, value]) => ({ name, value }))
+      .filter((d) => d.value > 0)
+      .sort((a, b) => b.value - a.value);
+    const total = items.reduce((s, d) => s + d.value, 0);
+    return { items, total };
+  }, [expenses, pieRange]);
+
+  const { byCategory, byDay, trend, totals } = useMemo(() => {
+    // By category (unfiltered — used for stacked-bar active-category list and Top category)
     const catMap = new Map<Category, number>();
     for (const c of CATEGORIES) catMap.set(c, 0);
     for (const e of expenses) {
@@ -41,37 +87,55 @@ export default function Analytics({ expenses }: Props) {
       .filter((d) => d.value > 0)
       .sort((a, b) => b.value - a.value);
 
-    // Last 6 months grouped by month + category (stacked bar)
+    const now = new Date();
+    const today = startOfDay(now);
+
+    // Build the daily range: from the earliest expense (or 6 days ago,
+    // whichever is earlier) up to today. Cap at 90 days so it never blows up.
+    let earliest = subDays(today, 6);
+    for (const e of expenses) {
+      const d = startOfDay(e.date);
+      if (d < earliest) earliest = d;
+    }
+    const spanDays = Math.min(differenceInCalendarDays(today, earliest) + 1, 90);
+    const dayKeys: string[] = [];
+    const dayLabels: string[] = [];
+    for (let i = spanDays - 1; i >= 0; i--) {
+      const d = subDays(today, i);
+      dayKeys.push(format(d, 'yyyy-MM-dd'));
+      dayLabels.push(format(d, 'd MMM'));
+    }
+    const byDay = dayKeys.map((_key, idx) => {
+      const row: Record<string, string | number> = { day: dayLabels[idx] };
+      for (const c of CATEGORIES) row[c] = 0;
+      return row;
+    });
+    for (const e of expenses) {
+      const key = format(startOfDay(e.date), 'yyyy-MM-dd');
+      const idx = dayKeys.indexOf(key);
+      if (idx >= 0) {
+        byDay[idx][e.category] = (byDay[idx][e.category] as number) + e.amount;
+      }
+    }
+
+    // Total-per-month trend line (kept — the daily one would be too noisy)
     const monthKeys: string[] = [];
     const monthLabels: string[] = [];
-    const now = new Date();
     for (let i = 5; i >= 0; i--) {
       const d = startOfMonth(subMonths(now, i));
       monthKeys.push(format(d, 'yyyy-MM'));
       monthLabels.push(format(d, 'MMM yy'));
     }
-    const byMonth = monthKeys.map((_key, idx) => {
-      const row: Record<string, string | number> = { month: monthLabels[idx] };
-      for (const c of CATEGORIES) row[c] = 0;
-      return row;
-    });
+    const monthlyTotals = monthKeys.map((_k, i) => ({
+      month: monthLabels[i],
+      total: 0,
+    }));
     for (const e of expenses) {
       const key = format(startOfMonth(e.date), 'yyyy-MM');
       const idx = monthKeys.indexOf(key);
-      if (idx >= 0) {
-        byMonth[idx][e.category] =
-          (byMonth[idx][e.category] as number) + e.amount;
-      }
+      if (idx >= 0) monthlyTotals[idx].total += e.amount;
     }
-
-    // Total-per-month trend line
-    const trend = byMonth.map((row) => {
-      const total = CATEGORIES.reduce(
-        (sum, c) => sum + (row[c] as number),
-        0,
-      );
-      return { month: row.month as string, total };
-    });
+    const trend = monthlyTotals;
 
     // Headline totals
     const totalAll = expenses.reduce((s, e) => s + e.amount, 0);
@@ -83,7 +147,7 @@ export default function Analytics({ expenses }: Props) {
 
     return {
       byCategory,
-      byMonth,
+      byDay,
       trend,
       totals: { totalAll, totalThisMonth, topCategory },
     };
@@ -92,6 +156,10 @@ export default function Analytics({ expenses }: Props) {
   const activeCategories = CATEGORIES.filter((c) =>
     byCategory.some((d) => d.name === c),
   );
+
+  // Total scrollable width for the daily chart. Ensures 3-4 bars visible on
+  // phones and forces horizontal scroll when more days are present.
+  const dailyChartWidth = Math.max(byDay.length * BAR_WIDTH_PX, 320);
 
   return (
     <div className="space-y-6">
@@ -113,14 +181,32 @@ export default function Analytics({ expenses }: Props) {
       {/* Charts grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Pie chart: spending by category */}
-        <ChartCard title="Spending by category" delay={80}>
-          {byCategory.length === 0 ? (
+        <ChartCard
+          title="Spending by category"
+          delay={80}
+          headerRight={
+            <RangeToggle
+              value={pieRange}
+              onChange={setPieRange}
+              options={PIE_RANGES}
+            />
+          }
+        >
+          <div className="mb-2 flex items-baseline justify-between">
+            <span className="text-xs text-slate-500">
+              {rangeSubtitle(pieRange)}
+            </span>
+            <span className="text-sm font-semibold text-slate-200">
+              {formatCurrency(pieCategoryData.total)}
+            </span>
+          </div>
+          {pieCategoryData.items.length === 0 ? (
             <EmptyState />
           ) : (
             <ResponsiveContainer width="100%" height={300}>
               <PieChart>
                 <Pie
-                  data={byCategory}
+                  data={pieCategoryData.items}
                   dataKey="value"
                   nameKey="name"
                   cx="50%"
@@ -131,7 +217,7 @@ export default function Analytics({ expenses }: Props) {
                   stroke="#0b1020"
                   strokeWidth={2}
                 >
-                  {byCategory.map((entry) => (
+                  {pieCategoryData.items.map((entry) => (
                     <Cell
                       key={entry.name}
                       fill={CATEGORY_COLORS[entry.name as Category]}
@@ -166,31 +252,59 @@ export default function Analytics({ expenses }: Props) {
           </ResponsiveContainer>
         </ChartCard>
 
-        {/* Stacked bar: category breakdown by month */}
+        {/* Stacked bar: category breakdown by day (horizontally scrollable) */}
         <ChartCard
-          title="Category breakdown by month"
+          title="Daily spending breakdown"
           className="lg:col-span-2"
           delay={240}
         >
-          <ResponsiveContainer width="100%" height={340}>
-            <BarChart data={byMonth} margin={{ top: 10, right: 20, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1c2340" />
-              <XAxis dataKey="month" stroke="#64748b" fontSize={12} />
-              <YAxis stroke="#64748b" fontSize={12} tickFormatter={currencyTick} />
-              <Tooltip {...darkTooltip} cursor={{ fill: 'rgba(148,163,184,0.06)' }} />
-              <Legend {...legendStyle} />
-              {activeCategories.map((c) => (
-                <Bar
-                  key={c}
-                  dataKey={c}
-                  stackId="cat"
-                  fill={CATEGORY_COLORS[c]}
-                  radius={[4, 4, 0, 0]}
-                  animationDuration={800}
-                />
-              ))}
-            </BarChart>
-          </ResponsiveContainer>
+          <p className="mb-2 text-xs text-slate-500">
+            Scroll sideways to see more days →
+          </p>
+          <div className="-mx-4 overflow-x-auto sm:-mx-5">
+            <div
+              className="px-4 sm:px-5"
+              style={{ width: dailyChartWidth, height: 340 }}
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={byDay}
+                  margin={{ top: 10, right: 10, bottom: 0, left: 0 }}
+                  barCategoryGap="18%"
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1c2340" />
+                  <XAxis
+                    dataKey="day"
+                    stroke="#64748b"
+                    fontSize={11}
+                    interval={0}
+                    tickMargin={6}
+                  />
+                  <YAxis
+                    stroke="#64748b"
+                    fontSize={12}
+                    tickFormatter={currencyTick}
+                    width={48}
+                  />
+                  <Tooltip
+                    {...darkTooltip}
+                    cursor={{ fill: 'rgba(148,163,184,0.06)' }}
+                  />
+                  <Legend {...legendStyle} />
+                  {activeCategories.map((c) => (
+                    <Bar
+                      key={c}
+                      dataKey={c}
+                      stackId="cat"
+                      fill={CATEGORY_COLORS[c]}
+                      radius={[4, 4, 0, 0]}
+                      animationDuration={600}
+                    />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
         </ChartCard>
       </div>
     </div>
@@ -241,21 +355,79 @@ function ChartCard({
   children,
   className = '',
   delay = 0,
+  headerRight,
 }: {
   title: string;
   children: React.ReactNode;
   className?: string;
   delay?: number;
+  headerRight?: React.ReactNode;
 }) {
   return (
     <div
       className={`card p-4 sm:p-5 animate-fade-in-up ${className}`}
       style={{ animationDelay: `${delay}ms` }}
     >
-      <h3 className="mb-3 text-sm font-semibold text-slate-200">{title}</h3>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
+        {headerRight}
+      </div>
       {children}
     </div>
   );
+}
+
+function RangeToggle<T extends string>({
+  value,
+  onChange,
+  options,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { key: T; label: string }[];
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Time range"
+      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 p-1"
+    >
+      {options.map((opt) => {
+        const active = opt.key === value;
+        return (
+          <button
+            key={opt.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(opt.key)}
+            className={
+              'rounded-md px-2.5 py-1 text-xs font-medium transition ' +
+              (active
+                ? 'bg-brand-gradient text-white shadow-sm shadow-brand-600/30'
+                : 'text-slate-300 hover:bg-white/5 hover:text-white')
+            }
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function rangeSubtitle(range: PieRange): string {
+  switch (range) {
+    case 'today':
+      return 'Today';
+    case '7d':
+      return 'Last 7 days';
+    case '30d':
+      return 'Last 30 days';
+    case 'all':
+    default:
+      return 'All time';
+  }
 }
 
 function EmptyState() {
