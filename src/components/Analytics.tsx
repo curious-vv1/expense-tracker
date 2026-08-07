@@ -28,6 +28,8 @@ import { formatCurrency } from '../lib/format';
 
 interface Props {
   expenses: Expense[];
+  selectedDayKey?: string | null;
+  onDaySelect?: (dayKey: string | null) => void;
 }
 
 function currencyTick(value: number): string {
@@ -57,7 +59,11 @@ function filterExpensesByRange(expenses: Expense[], range: PieRange): Expense[] 
   return expenses.filter((e) => e.date >= cutoff);
 }
 
-export default function Analytics({ expenses }: Props) {
+export default function Analytics({
+  expenses,
+  selectedDayKey = null,
+  onDaySelect,
+}: Props) {
   const [pieRange, setPieRange] = useState<PieRange>('30d');
 
   const pieCategoryData = useMemo(() => {
@@ -105,8 +111,11 @@ export default function Analytics({ expenses }: Props) {
       dayKeys.push(format(d, 'yyyy-MM-dd'));
       dayLabels.push(format(d, 'd MMM'));
     }
-    const byDay = dayKeys.map((_key, idx) => {
-      const row: Record<string, string | number> = { day: dayLabels[idx] };
+    const byDay = dayKeys.map((key, idx) => {
+      const row: Record<string, string | number> = {
+        day: dayLabels[idx],
+        dayKey: key,
+      };
       for (const c of CATEGORIES) row[c] = 0;
       return row;
     });
@@ -257,9 +266,22 @@ export default function Analytics({ expenses }: Props) {
           title="Daily spending breakdown"
           className="lg:col-span-2"
           delay={240}
+          headerRight={
+            selectedDayKey && onDaySelect ? (
+              <button
+                type="button"
+                onClick={() => onDaySelect(null)}
+                className="btn-ghost text-xs"
+              >
+                Clear day filter
+              </button>
+            ) : undefined
+          }
         >
           <p className="mb-2 text-xs text-slate-500">
-            Scroll sideways to see more days →
+            {selectedDayKey
+              ? 'Tap the highlighted bar again to clear the filter.'
+              : 'Tap a bar to see just that day\u2019s expenses below. Scroll sideways for more days →'}
           </p>
           <div className="-mx-4 overflow-x-auto sm:-mx-5">
             <div
@@ -271,6 +293,19 @@ export default function Analytics({ expenses }: Props) {
                   data={byDay}
                   margin={{ top: 10, right: 10, bottom: 0, left: 0 }}
                   barCategoryGap="18%"
+                  onClick={(state) => {
+                    if (!onDaySelect) return;
+                    // Recharts passes activePayload for the clicked bar group
+                    const payload = (
+                      state as unknown as {
+                        activePayload?: { payload?: { dayKey?: string } }[];
+                      }
+                    )?.activePayload?.[0]?.payload;
+                    const clickedKey = payload?.dayKey;
+                    if (!clickedKey) return;
+                    onDaySelect(clickedKey === selectedDayKey ? null : clickedKey);
+                  }}
+                  style={{ cursor: 'pointer' }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#1c2340" />
                   <XAxis
@@ -299,7 +334,24 @@ export default function Analytics({ expenses }: Props) {
                       fill={CATEGORY_COLORS[c]}
                       radius={[4, 4, 0, 0]}
                       animationDuration={600}
-                    />
+                    >
+                      {byDay.map((row) => {
+                        const dimmed =
+                          selectedDayKey && row.dayKey !== selectedDayKey;
+                        return (
+                          <Cell
+                            key={String(row.dayKey)}
+                            fillOpacity={dimmed ? 0.25 : 1}
+                            stroke={
+                              row.dayKey === selectedDayKey
+                                ? '#f8fafc'
+                                : undefined
+                            }
+                            strokeWidth={row.dayKey === selectedDayKey ? 1.5 : 0}
+                          />
+                        );
+                      })}
+                    </Bar>
                   ))}
                 </BarChart>
               </ResponsiveContainer>

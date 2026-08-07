@@ -1,3 +1,5 @@
+import { useMemo, useState } from 'react';
+import { format, startOfDay } from 'date-fns';
 import { useExpenses } from '../hooks/useExpenses';
 import ExpenseForm from '../components/ExpenseForm';
 import ExpenseList from '../components/ExpenseList';
@@ -5,6 +7,23 @@ import Analytics from '../components/Analytics';
 
 export default function Dashboard() {
   const { expenses, loading, error, addExpense, removeExpense } = useExpenses();
+
+  // yyyy-MM-dd key of the day selected by clicking a bar. null = no filter.
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+
+  const visibleExpenses = useMemo(() => {
+    if (!selectedDayKey) return expenses;
+    return expenses.filter(
+      (e) => format(startOfDay(e.date), 'yyyy-MM-dd') === selectedDayKey,
+    );
+  }, [expenses, selectedDayKey]);
+
+  const selectedDayLabel = useMemo(() => {
+    if (!selectedDayKey) return null;
+    // Parse yyyy-MM-dd as a local date (avoid UTC drift)
+    const [y, m, d] = selectedDayKey.split('-').map(Number);
+    return format(new Date(y, m - 1, d), 'd MMM yyyy');
+  }, [selectedDayKey]);
 
   return (
     <div className="space-y-6">
@@ -22,8 +41,19 @@ export default function Dashboard() {
         </div>
       ) : (
         <>
-          <Analytics expenses={expenses} />
-          <ExpenseList expenses={expenses} onDelete={removeExpense} />
+          <Analytics
+            expenses={expenses}
+            selectedDayKey={selectedDayKey}
+            onDaySelect={setSelectedDayKey}
+          />
+          <ExpenseList
+            expenses={visibleExpenses}
+            onDelete={removeExpense}
+            filterLabel={selectedDayLabel}
+            onClearFilter={
+              selectedDayKey ? () => setSelectedDayKey(null) : undefined
+            }
+          />
         </>
       )}
     </div>

@@ -6,22 +6,41 @@ import { formatCurrency } from '../lib/format';
 interface Props {
   expenses: Expense[];
   onDelete: (id: string) => void;
+  filterLabel?: string | null;
+  onClearFilter?: () => void;
 }
 
-export default function ExpenseList({ expenses, onDelete }: Props) {
+export default function ExpenseList({
+  expenses,
+  onDelete,
+  filterLabel,
+  onClearFilter,
+}: Props) {
+  const filtered = Boolean(filterLabel);
+
   if (expenses.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-white/10 bg-ink-900/40 p-10 text-center text-sm text-slate-400 animate-fade-in">
-        No expenses yet. Add your first one above.
+      <div className="card animate-fade-in overflow-hidden">
+        {filtered && (
+          <FilterBar label={filterLabel!} onClear={onClearFilter} />
+        )}
+        <div className="p-10 text-center text-sm text-slate-400">
+          {filtered
+            ? 'No expenses on this day.'
+            : 'No expenses yet. Add your first one above.'}
+        </div>
       </div>
     );
   }
 
   return (
     <div className="card overflow-hidden animate-fade-in-up">
+      {filtered && <FilterBar label={filterLabel!} onClear={onClearFilter} />}
       <div className="flex items-center justify-between border-b border-white/5 px-5 py-3">
-        <h2 className="text-base font-semibold text-white">Recent expenses</h2>
-        <span className="text-xs text-slate-400">{expenses.length} total</span>
+        <h2 className="text-base font-semibold text-white">
+          {filtered ? 'Expenses on this day' : 'Recent expenses'}
+        </h2>
+        <span className="text-xs text-slate-400">{expenses.length} shown</span>
       </div>
       <ul className="divide-y divide-white/5">
         {expenses.map((e, idx) => (
@@ -62,6 +81,34 @@ export default function ExpenseList({ expenses, onDelete }: Props) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function FilterBar({
+  label,
+  onClear,
+}: {
+  label: string;
+  onClear?: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 bg-brand-500/5 px-5 py-2 animate-fade-in">
+      <div className="flex items-center gap-2 text-xs">
+        <span className="text-slate-400">Filtered to</span>
+        <span className="rounded-md border border-brand-500/30 bg-brand-500/10 px-2 py-0.5 font-medium text-brand-400">
+          {label}
+        </span>
+      </div>
+      {onClear && (
+        <button
+          type="button"
+          onClick={onClear}
+          className="text-xs font-medium text-slate-400 hover:text-white"
+        >
+          Show all ×
+        </button>
+      )}
     </div>
   );
 }
