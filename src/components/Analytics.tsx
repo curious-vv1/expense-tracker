@@ -65,6 +65,19 @@ export default function Analytics({
   onDaySelect,
 }: Props) {
   const [pieRange, setPieRange] = useState<PieRange>('30d');
+  // Categories the user has hidden from the pie chart. Toggling recomputes
+  // both the slices and the displayed total.
+  const [hiddenPieCats, setHiddenPieCats] = useState<Set<Category>>(new Set());
+
+  const togglePieCategory = (cat: Category) => {
+    setHiddenPieCats((prev) => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat);
+      else next.add(cat);
+      return next;
+    });
+  };
+  const resetPieCategories = () => setHiddenPieCats(new Set());
 
   const pieCategoryData = useMemo(() => {
     const filtered = filterExpensesByRange(expenses, pieRange);
@@ -73,13 +86,23 @@ export default function Analytics({
     for (const e of filtered) {
       catMap.set(e.category, (catMap.get(e.category) ?? 0) + e.amount);
     }
-    const items = Array.from(catMap.entries())
-      .map(([name, value]) => ({ name, value }))
+    // Full list (before hide filter) — used for the toggle legend so users
+    // can un-hide anything.
+    const allItems = Array.from(catMap.entries())
+      .map(([name, value]) => ({ name: name as Category, value }))
       .filter((d) => d.value > 0)
       .sort((a, b) => b.value - a.value);
+    return { allItems };
+  }, [expenses, pieRange]);
+
+  // Visible slices + recomputed total after applying the hidden set.
+  const visiblePie = useMemo(() => {
+    const items = pieCategoryData.allItems.filter(
+      (d) => !hiddenPieCats.has(d.name),
+    );
     const total = items.reduce((s, d) => s + d.value, 0);
     return { items, total };
-  }, [expenses, pieRange]);
+  }, [pieCategoryData.allItems, hiddenPieCats]);
 
   const { byCategory, byDay, trend, totals } = useMemo(() => {
     // By category (unfiltered — used for stacked-bar active-category list and Top category)
@@ -204,39 +227,67 @@ export default function Analytics({
           <div className="mb-2 flex items-baseline justify-between">
             <span className="text-xs text-slate-500">
               {rangeSubtitle(pieRange)}
+              {hiddenPieCats.size > 0 && (
+                <span className="ml-2 text-brand-400">
+                  · {hiddenPieCats.size} hidden
+                </span>
+              )}
             </span>
             <span className="text-sm font-semibold text-slate-200">
-              {formatCurrency(pieCategoryData.total)}
+              {formatCurrency(visiblePie.total)}
             </span>
           </div>
-          {pieCategoryData.items.length === 0 ? (
+          {pieCategoryData.allItems.length === 0 ? (
             <EmptyState />
           ) : (
-            <ResponsiveContainer width="100%" height={300}>
-              <PieChart>
-                <Pie
-                  data={pieCategoryData.items}
-                  dataKey="value"
-                  nameKey="name"
-                  cx="50%"
-                  cy="50%"
-                  outerRadius={100}
-                  innerRadius={55}
-                  paddingAngle={2}
-                  stroke="#0b1020"
-                  strokeWidth={2}
-                >
-                  {pieCategoryData.items.map((entry) => (
-                    <Cell
-                      key={entry.name}
-                      fill={CATEGORY_COLORS[entry.name as Category]}
-                    />
-                  ))}
-                </Pie>
-                <Tooltip {...darkTooltip} />
-                <Legend {...legendStyle} />
-              </PieChart>
-            </ResponsiveContainer>
+            <>
+              <ResponsiveContainer width="100%" height={260}>
+                <PieChart>
+                  <Pie
+                    data={
+                      visiblePie.items.length > 0
+                        ? visiblePie.items
+                        : // Placeholder ring so the chart doesn't collapse
+                          // when every category is hidden.
+                          [{ name: '__empty', value: 1 }]
+                    }
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={100}
+                    innerRadius={55}
+                    paddingAngle={visiblePie.items.length > 0 ? 2 : 0}
+                    stroke="#0b1020"
+                    strokeWidth={2}
+                    isAnimationActive
+                    animationDuration={500}
+                  >
+                    {(visiblePie.items.length > 0
+                      ? visiblePie.items
+                      : [{ name: '__empty', value: 1 }]
+                    ).map((entry) => (
+                      <Cell
+                        key={entry.name}
+                        fill={
+                          entry.name === '__empty'
+                            ? '#1c2340'
+                            : CATEGORY_COLORS[entry.name as Category]
+                        }
+                      />
+                    ))}
+                  </Pie>
+                  {visiblePie.items.length > 0 && <Tooltip {...darkTooltip} />}
+                </PieChart>
+              </ResponsiveContainer>
+              <CategoryToggleLegend
+                items={pieCategoryData.allItems}
+                hidden={hiddenPieCats}
+                total={visiblePie.total}
+                onToggle={togglePieCategory}
+                onReset={resetPieCategories}
+              />
+            </>
           )}
         </ChartCard>
 
@@ -486,6 +537,84 @@ function EmptyState() {
   return (
     <div className="flex h-[300px] items-center justify-center text-sm text-slate-500">
       No data to display
+    </div>
+  );
+}
+
+function CategoryToggleLegend({
+  items,
+  hidden,
+  total,
+  onToggle,
+  onReset,
+}: {
+  items: { name: Category; value: number }[];
+  hidden: Set<Category>;
+  total: number;
+  onToggle: (cat: Category) => void;
+  onReset: () => void;
+}) {
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] uppercase tracking-wide text-slate-500">
+          Tap a category to hide it
+        </p>
+        {hidden.size > 0 && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="text-xs font-medium text-brand-400 hover:text-brand-300"
+          >
+            Show all
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((item) => {
+          const isHidden = hidden.has(item.name);
+          const pct = total > 0 && !isHidden ? (item.value / total) * 100 : 0;
+          return (
+            <button
+              key={item.name}
+              type="button"
+              onClick={() => onToggle(item.name)}
+              aria-pressed={!isHidden}
+              className={
+                'group inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ' +
+                (isHidden
+                  ? 'border-white/5 bg-white/[0.02] text-slate-500 hover:border-white/10 hover:text-slate-300'
+                  : 'border-white/10 bg-white/5 text-slate-200 hover:border-white/20 hover:bg-white/10')
+              }
+              title={
+                isHidden
+                  ? `Show ${item.name}`
+                  : `Hide ${item.name} · ${formatCurrency(item.value)}`
+              }
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full transition"
+                style={{
+                  backgroundColor: CATEGORY_COLORS[item.name],
+                  opacity: isHidden ? 0.35 : 1,
+                }}
+              />
+              <span
+                className={
+                  'font-medium ' + (isHidden ? 'line-through opacity-70' : '')
+                }
+              >
+                {item.name}
+              </span>
+              {!isHidden && (
+                <span className="text-[10px] text-slate-400">
+                  {pct.toFixed(0)}%
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
