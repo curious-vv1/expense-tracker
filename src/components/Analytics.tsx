@@ -64,6 +64,8 @@ export default function Analytics({
   onDaySelect,
 }: Props) {
   const [pieRange, setPieRange] = useState<PieRange>('30d');
+  // Specific month to view in pie chart (yyyy-MM format), or null to use range.
+  const [selectedPieMonth, setSelectedPieMonth] = useState<string | null>(null);
   // Category selected in the pie legend for daily drill-down. null = none.
   const [drillCat, setDrillCat] = useState<Category | null>(null);
   // Categories hidden from the pie slices so the user can see the rest.
@@ -77,8 +79,25 @@ export default function Analytics({
     });
   const resetHiddenPieCats = () => setHiddenPieCats(new Set());
 
+  // Available months for the pie chart dropdown (last 12 months).
+  const availablePieMonths = useMemo(() => {
+    const now = new Date();
+    const months: { key: string; label: string }[] = [];
+    for (let i = 11; i >= 0; i--) {
+      const d = startOfMonth(subMonths(now, i));
+      months.push({
+        key: format(d, 'yyyy-MM'),
+        label: format(d, 'MMM yyyy'),
+      });
+    }
+    return months;
+  }, []);
+
   const pieCategoryData = useMemo(() => {
-    const filtered = filterExpensesByRange(expenses, pieRange);
+    // If a specific month is selected, filter to that month. Otherwise use the range.
+    const filtered = selectedPieMonth
+      ? expenses.filter((e) => format(startOfMonth(e.date), 'yyyy-MM') === selectedPieMonth)
+      : filterExpensesByRange(expenses, pieRange);
     const catMap = new Map<Category, number>();
     for (const c of CATEGORIES) catMap.set(c, 0);
     for (const e of filtered) {
@@ -90,7 +109,7 @@ export default function Analytics({
       .sort((a, b) => b.value - a.value);
     const total = allItems.reduce((s, d) => s + d.value, 0);
     return { allItems, total };
-  }, [expenses, pieRange]);
+  }, [expenses, pieRange, selectedPieMonth]);
 
   // Pie slices after removing hidden categories — total recalculates automatically.
   const visiblePie = useMemo(() => {
@@ -249,16 +268,35 @@ export default function Analytics({
           title="Spending by category"
           delay={80}
           headerRight={
-            <RangeToggle
-              value={pieRange}
-              onChange={setPieRange}
-              options={PIE_RANGES}
-            />
+            <div className="flex flex-col items-end gap-2 sm:flex-row">
+              <select
+                value={selectedPieMonth ?? ''}
+                onChange={(e) => setSelectedPieMonth(e.target.value || null)}
+                className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 transition hover:border-white/20 hover:bg-white/10"
+              >
+                <option value="">All months</option>
+                {availablePieMonths.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <RangeToggle
+                value={pieRange}
+                onChange={(newRange) => {
+                  setSelectedPieMonth(null);
+                  setPieRange(newRange);
+                }}
+                options={PIE_RANGES}
+              />
+            </div>
           }
         >
           <div className="mb-2 flex items-baseline justify-between">
             <span className="text-xs text-slate-500">
-              {rangeSubtitle(pieRange)}
+              {selectedPieMonth
+                ? availablePieMonths.find((m) => m.key === selectedPieMonth)?.label
+                : rangeSubtitle(pieRange)}
               {hiddenPieCats.size > 0 && (
                 <span className="ml-2 text-brand-400">· {hiddenPieCats.size} hidden</span>
               )}
